@@ -1,6 +1,6 @@
 # LLM Hardware Calculator
 
-**Try it now at:** [https://llm-vram-calc.titanium-monkey.com/](https://llm-vram-calc.titanium-monkey.com/)
+**Try it now at:** [https://llm-vram-calc.titaniummonkeylabs.com/](https://llm-vram-calc.titaniummonkeylabs.com/)
 
 <p align="center">
   <img src="https://i.imgur.com/XRpvvDW.png">

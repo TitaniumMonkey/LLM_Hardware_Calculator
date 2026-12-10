@@ -1,0 +1,20 @@
+{
+  // Cloudflare Workers static assets (free tier). No Worker script: the built Vite SPA in ./dist
+  // is served directly. Hugging Face API calls are made client-side (HF sends CORS headers).
+  "name": "llm-vram-calc",
+  "compatibility_date": "2026-12-09",
+  "account_id": "f06e2b812f9197af498453a6bdea2e6d",
+  "workers_dev": false,
+  "preview_urls": false,
+
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  },
+
+  // Custom domain: Cloudflare creates the DNS record for this hostname only.
+  // Existing Email Routing MX/SPF records on titaniummonkeylabs.com are not touched.
+  "routes": [
+    { "pattern": "llm-vram-calc.titaniummonkeylabs.com", "custom_domain": true }
+  ]
+}
