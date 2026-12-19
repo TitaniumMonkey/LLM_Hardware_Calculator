@@ -1,70 +1,100 @@
-import { ModelData, Requirements } from '../types/model';
+import { recommendGpus } from '../data/gpus';
+import { AttentionKind, ModelData, Requirements } from '../types/model';
+import { bytesPerParameter, normalizeQuantization } from './quantization';
 
-// Calculate VRAM and storage requirements based on model parameters and quantization
-export function calculateRequirements(modelData: ModelData): Requirements {
-  // Constants for calculation
-  const BYTES_PER_PARAMETER = {
-    'FP32': 4,
-    'FP16': 2,
-    'INT8': 1,
-    'INT4': 0.5,
-    'GPTQ': 0.5,
-    'AWQ': 0.5,
-    'GGUF': 0.5,
-  };
-  
-  // Default to FP16 if quantization not specified
-  const bytesPerParam = BYTES_PER_PARAMETER[modelData.quantization as keyof typeof BYTES_PER_PARAMETER] || 2;
-  
-  // Calculate base VRAM for model parameters
-  const baseVram = (modelData.parameters * bytesPerParam) / 1_000_000_000;
-  
-  // Calculate KV cache memory
-  const hiddenSize = modelData.hiddenSize || 4096;
-  const numLayers = modelData.numLayers || 32;
-  const contextLength = modelData.contextLength || 2048;
-  const batchSize = modelData.batchSize || 1;
-  
-  // KV cache calculation (2 * hidden_size * num_layers * context_length * batch_size * bytes_per_param)
-  const kvCacheVram = (2 * hiddenSize * numLayers * contextLength * batchSize * bytesPerParam) / 1_000_000_000;
-  
-  // Add overhead for gradients and optimizer states (typically 2x for Adam optimizer)
-  const optimizerOverhead = baseVram * 2;
-  
-  // Total VRAM required
-  const vramRequired = Math.ceil(baseVram + kvCacheVram + optimizerOverhead);
-  
-  // Calculate storage in GB (model size + 10% overhead)
-  const storageRequired = Math.ceil(baseVram * 1.1);
-  
-  // Determine recommended GPUs based on VRAM requirements
-  let recommendedGpu = 'Not enough information';
-  let minimumGpu = 'Not enough information';
-  
-  if (vramRequired <= 8) {
-    recommendedGpu = 'NVIDIA RTX 3070 or better';
-    minimumGpu = 'NVIDIA RTX 3060';
-  } else if (vramRequired <= 12) {
-    recommendedGpu = 'NVIDIA RTX 3080 Ti or better';
-    minimumGpu = 'NVIDIA RTX 3060 Ti';
-  } else if (vramRequired <= 16) {
-    recommendedGpu = 'NVIDIA RTX 4080 or better';
-    minimumGpu = 'NVIDIA RTX 3090';
-  } else if (vramRequired <= 24) {
-    recommendedGpu = 'NVIDIA RTX 4090 or better';
-    minimumGpu = 'NVIDIA RTX 3090 Ti';
-  } else if (vramRequired <= 48) {
-    recommendedGpu = 'NVIDIA A6000 or better';
-    minimumGpu = 'NVIDIA A100';
-  } else {
-    recommendedGpu = 'Multiple GPUs or specialized hardware required';
-    minimumGpu = 'NVIDIA A100 80GB or multiple GPUs';
+const BYTES_PER_GB = 1_000_000_000;
+const DEFAULT_HIDDEN_SIZE = 4096;
+const DEFAULT_LAYERS = 32;
+const DEFAULT_CONTEXT = 4096;
+const DEFAULT_BATCH = 1;
+const CUDA_OVERHEAD_GB = 0.6;
+
+export function bytesToGb(bytes: number): number {
+  return bytes / BYTES_PER_GB;
+}
+
+export function inferAttentionKind(model: Pick<ModelData, 'kvLoraRank' | 'numAttentionHeads' | 'numKeyValueHeads'>): AttentionKind {
+  if (model.kvLoraRank && model.kvLoraRank > 0) return 'mla';
+  const heads = model.numAttentionHeads;
+  const kvHeads = model.numKeyValueHeads;
+  if (!heads || !kvHeads) return 'unknown';
+  if (kvHeads === 1 && heads > 1) return 'mqa';
+  if (kvHeads < heads) return 'gqa';
+  return 'mha';
+}
+
+export function resolveHeadDim(model: Pick<ModelData, 'headDim' | 'hiddenSize' | 'numAttentionHeads'>): number | null {
+  if (model.headDim && model.headDim > 0) return model.headDim;
+  if (model.hiddenSize && model.numAttentionHeads && model.numAttentionHeads > 0) {
+    return model.hiddenSize / model.numAttentionHeads;
   }
-  
+  return null;
+}
+
+export function kvCacheBytes(model: ModelData): number {
+  const layers = model.numLayers || DEFAULT_LAYERS;
+  const contextLength = model.contextLength || DEFAULT_CONTEXT;
+  const batchSize = model.batchSize || DEFAULT_BATCH;
+  const kvBytes = bytesPerParameter(model.kvCacheQuantization || 'FP16');
+
+  if (model.kvLoraRank && model.kvLoraRank > 0) {
+    const ropeDim = model.qkRopeHeadDim || 0;
+    return batchSize * contextLength * layers * (model.kvLoraRank + ropeDim) * kvBytes;
+  }
+
+  const headDim = resolveHeadDim(model);
+  const kvHeads = model.numKeyValueHeads
+    ?? model.numAttentionHeads
+    ?? null;
+
+  if (headDim && kvHeads) {
+    return 2 * batchSize * contextLength * layers * kvHeads * headDim * kvBytes;
+  }
+
+  const hiddenSize = model.hiddenSize || DEFAULT_HIDDEN_SIZE;
+  // Fallback assumes multi-head attention: n_kv_heads * head_dim = hidden_size.
+  return 2 * batchSize * contextLength * layers * hiddenSize * kvBytes;
+}
+
+export function weightBytesForModel(model: ModelData): number {
+  const requested = normalizeQuantization(model.quantization);
+  const native = model.nativeQuantization ? normalizeQuantization(model.nativeQuantization) : requested;
+  if (model.weightBytes && model.weightBytes > 0 && requested === native) {
+    return model.weightBytes;
+  }
+  return model.parameters * bytesPerParameter(requested);
+}
+
+export function activationBytes(model: ModelData): number {
+  const hiddenSize = model.hiddenSize || DEFAULT_HIDDEN_SIZE;
+  const contextLength = model.contextLength || DEFAULT_CONTEXT;
+  const batchSize = model.batchSize || DEFAULT_BATCH;
+  const actBytes = bytesPerParameter(model.kvCacheQuantization || 'FP16');
+  // Inference keeps a handful of hidden-sized tensors live; layers run sequentially.
+  return batchSize * contextLength * hiddenSize * actBytes * 8;
+}
+
+export function calculateRequirements(modelData: ModelData): Requirements {
+  const weightsGb = bytesToGb(weightBytesForModel(modelData));
+  const kvCacheGb = bytesToGb(kvCacheBytes(modelData));
+  const activationsGb = bytesToGb(activationBytes(modelData));
+  const overheadGb = CUDA_OVERHEAD_GB + weightsGb * 0.05;
+  const vramRequired = weightsGb + kvCacheGb + activationsGb + overheadGb;
+  const storageBytes = modelData.storageBytes && modelData.storageBytes > 0
+    && normalizeQuantization(modelData.quantization) === normalizeQuantization(modelData.nativeQuantization || modelData.quantization)
+    ? modelData.storageBytes
+    : weightBytesForModel(modelData);
+  const storageRequired = bytesToGb(storageBytes);
+  const { recommendedGpu, minimumGpu } = recommendGpus(vramRequired);
+
   return {
     vramRequired,
     storageRequired,
+    weightsGb,
+    kvCacheGb,
+    activationsGb,
+    overheadGb,
     recommendedGpu,
-    minimumGpu
+    minimumGpu,
   };
 }

@@ -1,44 +1,44 @@
-import React, { useState } from 'react';
+import { FormEvent, useState } from 'react';
 import { Calculator, ChevronDown, ChevronUp } from 'lucide-react';
+import { ManualSubmitParams } from '../types/model';
+import { KV_QUANT_OPTIONS, WEIGHT_QUANT_OPTIONS } from '../utils/quantization';
 
 interface ManualInputProps {
-  onSubmit: (params: {
-    size: number;
-    quantType: string;
-    contextLength?: number;
-    hiddenSize?: number;
-    numLayers?: number;
-    batchSize?: number;
-  }) => void;
+  onSubmit: (params: ManualSubmitParams) => void;
 }
 
-const ManualInput: React.FC<ManualInputProps> = ({ onSubmit }) => {
+const ManualInput = ({ onSubmit }: ManualInputProps) => {
   const [size, setSize] = useState<string>('');
   const [sizeUnit, setSizeUnit] = useState<'M' | 'B'>('B');
   const [quantType, setQuantType] = useState<string>('FP16');
   const [showAdvanced, setShowAdvanced] = useState(false);
-  
-  // Advanced parameters
-  const [contextLength, setContextLength] = useState<string>('2048');
+
+  const [contextLength, setContextLength] = useState<string>('4096');
   const [hiddenSize, setHiddenSize] = useState<string>('4096');
   const [numLayers, setNumLayers] = useState<string>('32');
   const [batchSize, setBatchSize] = useState<string>('1');
+  const [numAttentionHeads, setNumAttentionHeads] = useState<string>('32');
+  const [numKeyValueHeads, setNumKeyValueHeads] = useState<string>('32');
+  const [headDim, setHeadDim] = useState<string>('128');
+  const [kvCacheQuantization, setKvCacheQuantization] = useState<string>('FP16');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     const numericSize = parseFloat(size);
     if (isNaN(numericSize) || numericSize <= 0) return;
 
-    // Convert to billions if needed
-    const sizeInBillions = sizeUnit === 'M' ? numericSize / 1000 : numericSize;
-    
     onSubmit({
-      size: sizeInBillions,
+      size: numericSize,
+      sizeUnit,
       quantType,
-      contextLength: parseInt(contextLength),
-      hiddenSize: parseInt(hiddenSize),
-      numLayers: parseInt(numLayers),
-      batchSize: parseInt(batchSize)
+      contextLength: parseInt(contextLength, 10),
+      hiddenSize: parseInt(hiddenSize, 10),
+      numLayers: parseInt(numLayers, 10),
+      batchSize: parseInt(batchSize, 10),
+      numAttentionHeads: parseInt(numAttentionHeads, 10),
+      numKeyValueHeads: parseInt(numKeyValueHeads, 10),
+      headDim: parseInt(headDim, 10),
+      kvCacheQuantization,
     });
   };
 
@@ -48,7 +48,7 @@ const ManualInput: React.FC<ManualInputProps> = ({ onSubmit }) => {
         <Calculator className="mr-2 h-5 w-5 text-blue-500" />
         Manual Parameters
       </h2>
-      
+
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
@@ -74,7 +74,7 @@ const ManualInput: React.FC<ManualInputProps> = ({ onSubmit }) => {
               </select>
             </div>
           </div>
-          
+
           <div>
             <label className="block text-sm font-medium text-slate-400 mb-2">
               Quantization Type
@@ -84,11 +84,9 @@ const ManualInput: React.FC<ManualInputProps> = ({ onSubmit }) => {
               value={quantType}
               onChange={(e) => setQuantType(e.target.value)}
             >
-              <option value="FP32">FP32 (32-bit)</option>
-              <option value="FP16">FP16 (16-bit)</option>
-              <option value="INT8">INT8 (8-bit)</option>
-              <option value="INT4">INT4 (4-bit)</option>
-              <option value="GPTQ">GPTQ (4-bit)</option>
+              {WEIGHT_QUANT_OPTIONS.map((quant) => (
+                <option key={quant} value={quant}>{quant}</option>
+              ))}
             </select>
           </div>
         </div>
@@ -114,56 +112,44 @@ const ManualInput: React.FC<ManualInputProps> = ({ onSubmit }) => {
         {showAdvanced && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-slate-800/50 rounded-lg border border-slate-700">
             <div>
-              <label className="block text-sm font-medium text-slate-400 mb-2">
-                Context Length
-              </label>
-              <input
-                type="number"
-                className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg focus:ring-2 focus:ring-blue-600 focus:border-transparent text-slate-300"
-                value={contextLength}
-                onChange={(e) => setContextLength(e.target.value)}
-                min="1"
-              />
+              <label className="block text-sm font-medium text-slate-400 mb-2">Context Length</label>
+              <input type="number" className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-300" value={contextLength} onChange={(e) => setContextLength(e.target.value)} min="1" />
             </div>
             <div>
-              <label className="block text-sm font-medium text-slate-400 mb-2">
-                Hidden Size
-              </label>
-              <input
-                type="number"
-                className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg focus:ring-2 focus:ring-blue-600 focus:border-transparent text-slate-300"
-                value={hiddenSize}
-                onChange={(e) => setHiddenSize(e.target.value)}
-                min="1"
-              />
+              <label className="block text-sm font-medium text-slate-400 mb-2">Hidden Size</label>
+              <input type="number" className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-300" value={hiddenSize} onChange={(e) => setHiddenSize(e.target.value)} min="1" />
             </div>
             <div>
-              <label className="block text-sm font-medium text-slate-400 mb-2">
-                Number of Layers
-              </label>
-              <input
-                type="number"
-                className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg focus:ring-2 focus:ring-blue-600 focus:border-transparent text-slate-300"
-                value={numLayers}
-                onChange={(e) => setNumLayers(e.target.value)}
-                min="1"
-              />
+              <label className="block text-sm font-medium text-slate-400 mb-2">Number of Layers</label>
+              <input type="number" className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-300" value={numLayers} onChange={(e) => setNumLayers(e.target.value)} min="1" />
             </div>
             <div>
-              <label className="block text-sm font-medium text-slate-400 mb-2">
-                Batch Size
-              </label>
-              <input
-                type="number"
-                className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg focus:ring-2 focus:ring-blue-600 focus:border-transparent text-slate-300"
-                value={batchSize}
-                onChange={(e) => setBatchSize(e.target.value)}
-                min="1"
-              />
+              <label className="block text-sm font-medium text-slate-400 mb-2">Batch Size</label>
+              <input type="number" className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-300" value={batchSize} onChange={(e) => setBatchSize(e.target.value)} min="1" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-400 mb-2">Attention Heads</label>
+              <input type="number" className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-300" value={numAttentionHeads} onChange={(e) => setNumAttentionHeads(e.target.value)} min="1" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-400 mb-2">KV Heads (GQA/MQA)</label>
+              <input type="number" className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-300" value={numKeyValueHeads} onChange={(e) => setNumKeyValueHeads(e.target.value)} min="1" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-400 mb-2">Head Dimension</label>
+              <input type="number" className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-300" value={headDim} onChange={(e) => setHeadDim(e.target.value)} min="1" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-400 mb-2">KV Cache Quantization</label>
+              <select className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-300" value={kvCacheQuantization} onChange={(e) => setKvCacheQuantization(e.target.value)}>
+                {KV_QUANT_OPTIONS.map((quant) => (
+                  <option key={quant} value={quant}>{quant}</option>
+                ))}
+              </select>
             </div>
           </div>
         )}
-        
+
         <button
           type="submit"
           className="w-full py-2 px-4 bg-gradient-to-r from-blue-700 to-indigo-800 hover:from-blue-600 hover:to-indigo-700 text-white font-medium rounded-lg transition-colors"
@@ -176,4 +162,4 @@ const ManualInput: React.FC<ManualInputProps> = ({ onSubmit }) => {
   );
 };
 
-export default ManualInput; 
+export default ManualInput;
