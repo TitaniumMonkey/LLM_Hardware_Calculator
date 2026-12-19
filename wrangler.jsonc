@@ -10,6 +10,7 @@
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application"
+    // Security headers are applied from public/_headers after the Vite build copies it into dist/.
   },
 
   // Custom domain: Cloudflare creates the DNS record for this hostname only.

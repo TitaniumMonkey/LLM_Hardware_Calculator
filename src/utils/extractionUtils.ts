@@ -5,10 +5,22 @@ import {
   normalizeQuantization,
 } from './quantization';
 import {
+  isValidHfModelId,
   parseActiveParameterCount,
   parseModelRef,
   parseParameterCount,
 } from './parseUtils';
+import {
+  clampPositiveInt,
+  clampPositiveNumber,
+  encodeHfModelPath,
+  INPUT_LIMITS,
+  isSafeRepoFilePath,
+  readJsonLimited,
+  sanitizeApiKey,
+  sanitizeDisplayText,
+  sanitizeErrorDetail,
+} from './securityUtils';
 
 const HF_API = 'https://huggingface.co/api/models';
 const DEFAULT_CONTEXT = 4096;
@@ -95,31 +107,38 @@ export class ModelExtractError extends Error {
 
 function authHeaders(hfApiKey?: string): Record<string, string> {
   const headers: Record<string, string> = {};
-  if (hfApiKey?.trim()) {
-    headers.Authorization = `Bearer ${hfApiKey.trim()}`;
+  const token = sanitizeApiKey(hfApiKey);
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
   return headers;
 }
 
 async function readErrorMessage(response: Response): Promise<string> {
   const headerMessage = response.headers.get('x-error-message');
-  if (headerMessage) return headerMessage;
+  if (headerMessage) return sanitizeErrorDetail(headerMessage);
   try {
-    const body = await response.json() as { error?: string };
-    if (body?.error) return body.error;
+    const body = await readJsonLimited<{ error?: string }>(response, INPUT_LIMITS.configJsonBytes);
+    if (body?.error) return sanitizeErrorDetail(body.error);
   } catch {
-    // Ignore non-JSON error bodies.
+    // Ignore non-JSON or oversized error bodies.
   }
-  return response.statusText || `HTTP ${response.status}`;
+  return sanitizeErrorDetail(response.statusText || `HTTP ${response.status}`);
 }
 
 async function fetchModelInfo(modelId: string, hfApiKey?: string): Promise<HfModelInfo> {
-  const response = await fetch(`${HF_API}/${modelId}?blobs=true`, {
+  const response = await fetch(`${HF_API}/${encodeHfModelPath(modelId)}?blobs=true`, {
     headers: authHeaders(hfApiKey),
   });
 
   if (response.ok) {
-    return await response.json() as HfModelInfo;
+    try {
+      return await readJsonLimited<HfModelInfo>(response, INPUT_LIMITS.apiJsonBytes);
+    } catch (err) {
+      throw new ModelExtractError(
+        err instanceof Error ? err.message : 'Could not parse Hugging Face model metadata.',
+      );
+    }
   }
 
   const detail = await readErrorMessage(response);
@@ -140,12 +159,13 @@ async function fetchModelInfo(modelId: string, hfApiKey?: string): Promise<HfMod
 }
 
 async function fetchConfigJson(modelId: string, hfApiKey?: string): Promise<HfConfigJson | null> {
-  const response = await fetch(`https://huggingface.co/${modelId}/resolve/main/config.json`, {
+  if (!isValidHfModelId(modelId)) return null;
+  const response = await fetch(`https://huggingface.co/${encodeHfModelPath(modelId)}/resolve/main/config.json`, {
     headers: authHeaders(hfApiKey),
   });
   if (!response.ok) return null;
   try {
-    return await response.json() as HfConfigJson;
+    return await readJsonLimited<HfConfigJson>(response, INPUT_LIMITS.configJsonBytes);
   } catch {
     return null;
   }
@@ -161,30 +181,49 @@ function nestedConfig(config: HfConfigJson | null): HfConfigJson | null {
 
 function baseModelId(info: HfModelInfo): string | null {
   const raw = info.cardData?.base_model;
-  if (typeof raw === 'string' && raw.includes('/')) return raw;
-  if (Array.isArray(raw) && typeof raw[0] === 'string' && raw[0].includes('/')) return raw[0];
-  return null;
+  const candidate = typeof raw === 'string'
+    ? raw
+    : Array.isArray(raw) && typeof raw[0] === 'string'
+      ? raw[0]
+      : null;
+  if (!candidate) return null;
+  const trimmed = candidate.trim();
+  return isValidHfModelId(trimmed) ? trimmed : null;
 }
 
 function licenseFrom(info: HfModelInfo): string {
   const cardLicense = info.cardData?.license;
-  if (typeof cardLicense === 'string' && cardLicense.trim()) return cardLicense;
-  if (typeof info.license === 'string' && info.license.trim()) return info.license;
+  if (typeof cardLicense === 'string') {
+    const sanitized = sanitizeDisplayText(cardLicense, 80);
+    if (sanitized) return sanitized;
+  }
+  if (typeof info.license === 'string') {
+    const sanitized = sanitizeDisplayText(info.license, 80);
+    if (sanitized) return sanitized;
+  }
   return 'Unknown';
 }
 
 function architectureFrom(info: HfModelInfo, config: HfConfigJson | null): string {
-  if (config?.architectures?.[0]) return config.architectures[0];
-  if (info.config?.architectures?.[0]) return info.config.architectures[0];
-  if (config?.model_type) return config.model_type;
-  if (info.config?.model_type) return info.config.model_type;
-  if (info.gguf?.architecture) return info.gguf.architecture;
-  if (info.pipeline_tag) return info.pipeline_tag;
+  const candidates = [
+    config?.architectures?.[0],
+    info.config?.architectures?.[0],
+    config?.model_type,
+    info.config?.model_type,
+    info.gguf?.architecture,
+    info.pipeline_tag,
+  ];
+  for (const candidate of candidates) {
+    const sanitized = sanitizeDisplayText(candidate, 80);
+    if (sanitized) return sanitized;
+  }
   return 'Unknown';
 }
 
 function ggufFiles(info: HfModelInfo): HfSibling[] {
-  return (info.siblings ?? []).filter((file) => file.rfilename.toLowerCase().endsWith('.gguf'));
+  return (info.siblings ?? []).filter((file) => (
+    isSafeRepoFilePath(file.rfilename) && file.rfilename.toLowerCase().endsWith('.gguf')
+  ));
 }
 
 function pickGgufFile(files: HfSibling[], requestedFile?: string): HfSibling | undefined {
@@ -208,10 +247,11 @@ function quantizationFromGgufName(fileName: string | undefined): string | null {
 }
 
 function dominantSafetensorsDtype(parameters: Record<string, number> | undefined): string | null {
-  if (!parameters) return null;
+  if (!parameters || typeof parameters !== 'object') return null;
   let bestKey: string | null = null;
   let bestCount = -1;
   for (const [dtype, count] of Object.entries(parameters)) {
+    if (typeof count !== 'number' || !Number.isFinite(count)) continue;
     if (count > bestCount) {
       bestKey = dtype;
       bestCount = count;
@@ -227,7 +267,7 @@ function detectQuantization(
   ggufFile?: HfSibling,
 ): string {
   const quantConfig = config?.quantization_config ?? info.config?.quantization_config;
-  if (quantConfig?.quant_method) {
+  if (quantConfig?.quant_method && typeof quantConfig.quant_method === 'string') {
     const method = quantConfig.quant_method.toLowerCase();
     if (method.includes('gptq')) return 'GPTQ';
     if (method.includes('awq')) return 'AWQ';
@@ -253,7 +293,7 @@ function detectQuantization(
     if (normalized !== 'I32' && normalized !== 'U32') return normalized;
   }
 
-  if (config?.torch_dtype) return normalizeQuantization(config.torch_dtype);
+  if (typeof config?.torch_dtype === 'string') return normalizeQuantization(config.torch_dtype);
   return 'FP16';
 }
 
@@ -261,30 +301,43 @@ function parameterCountFrom(
   modelId: string,
   info: HfModelInfo,
 ): { parameters: number; source: string } | null {
-  if (info.safetensors?.total && info.safetensors.total > 0) {
-    return { parameters: info.safetensors.total, source: 'safetensors' };
+  const safetensorsTotal = clampPositiveNumber(info.safetensors?.total, INPUT_LIMITS.parameters);
+  if (safetensorsTotal) {
+    return { parameters: safetensorsTotal, source: 'safetensors' };
   }
-  if (info.gguf?.total && info.gguf.total > 0) {
-    return { parameters: info.gguf.total, source: 'gguf' };
+  const ggufTotal = clampPositiveNumber(info.gguf?.total, INPUT_LIMITS.parameters);
+  if (ggufTotal) {
+    return { parameters: ggufTotal, source: 'gguf' };
   }
 
   const cardParams = info.cardData?.parameters;
-  if (typeof cardParams === 'number' && cardParams > 0) {
-    return { parameters: cardParams, source: 'model card' };
+  const cardNumber = clampPositiveNumber(cardParams, INPUT_LIMITS.parameters);
+  if (cardNumber) {
+    return { parameters: cardNumber, source: 'model card' };
   }
   if (typeof cardParams === 'string') {
     const parsed = parseParameterCount(cardParams);
-    if (parsed) return { parameters: parsed, source: 'model card' };
+    const clamped = clampPositiveNumber(parsed, INPUT_LIMITS.parameters);
+    if (clamped) return { parameters: clamped, source: 'model card' };
   }
 
   const fromId = parseParameterCount(modelId);
-  if (fromId) return { parameters: fromId, source: 'model name' };
+  const clampedFromId = clampPositiveNumber(fromId, INPUT_LIMITS.parameters);
+  if (clampedFromId) return { parameters: clampedFromId, source: 'model name' };
   return null;
 }
 
 function defaultContextLength(maxContext: number | undefined): number {
   if (!maxContext || maxContext <= 0) return DEFAULT_CONTEXT;
   return Math.min(maxContext, PREFERRED_CONTEXT_CAP);
+}
+
+function firstClampedInt(values: Array<number | undefined>, max: number): number | undefined {
+  for (const value of values) {
+    const clamped = clampPositiveInt(value, max);
+    if (clamped !== undefined) return clamped;
+  }
+  return undefined;
 }
 
 function attentionFields(config: HfConfigJson | null): Pick<
@@ -304,10 +357,22 @@ function attentionFields(config: HfConfigJson | null): Pick<
 > {
   if (!config) return { attentionKind: 'unknown' };
 
-  const hiddenSize = config.hidden_size ?? config.n_embd ?? config.d_model;
-  const numLayers = config.num_hidden_layers ?? config.n_layer ?? config.num_layers ?? config.n_layers;
-  const numAttentionHeads = config.num_attention_heads ?? config.n_head;
-  let numKeyValueHeads = config.num_key_value_heads ?? config.num_kv_heads;
+  const hiddenSize = firstClampedInt(
+    [config.hidden_size, config.n_embd, config.d_model],
+    INPUT_LIMITS.hiddenSize,
+  );
+  const numLayers = firstClampedInt(
+    [config.num_hidden_layers, config.n_layer, config.num_layers, config.n_layers],
+    INPUT_LIMITS.numLayers,
+  );
+  const numAttentionHeads = firstClampedInt(
+    [config.num_attention_heads, config.n_head],
+    INPUT_LIMITS.heads,
+  );
+  let numKeyValueHeads = firstClampedInt(
+    [config.num_key_value_heads, config.num_kv_heads],
+    INPUT_LIMITS.heads,
+  );
   if (!numKeyValueHeads && config.multi_query && numAttentionHeads) {
     numKeyValueHeads = 1;
   }
@@ -315,26 +380,29 @@ function attentionFields(config: HfConfigJson | null): Pick<
     numKeyValueHeads = numAttentionHeads;
   }
 
-  const maxContextLength = config.max_position_embeddings
-    ?? config.max_sequence_length
-    ?? config.seq_length
-    ?? config.n_positions;
+  const maxContextLength = firstClampedInt(
+    [config.max_position_embeddings, config.max_sequence_length, config.seq_length, config.n_positions],
+    INPUT_LIMITS.contextLength,
+  );
 
-  const numExperts = config.num_local_experts ?? config.num_experts ?? config.n_routed_experts;
+  const numExperts = firstClampedInt(
+    [config.num_local_experts, config.num_experts, config.n_routed_experts],
+    INPUT_LIMITS.experts,
+  );
   const fields = {
     hiddenSize,
     numLayers,
     numAttentionHeads,
     numKeyValueHeads,
-    headDim: config.head_dim ?? (
+    headDim: clampPositiveInt(config.head_dim, INPUT_LIMITS.headDim) ?? (
       hiddenSize && numAttentionHeads ? hiddenSize / numAttentionHeads : undefined
     ),
-    kvLoraRank: config.kv_lora_rank,
-    qkRopeHeadDim: config.qk_rope_head_dim,
+    kvLoraRank: clampPositiveInt(config.kv_lora_rank, INPUT_LIMITS.kvRank),
+    qkRopeHeadDim: clampPositiveInt(config.qk_rope_head_dim, INPUT_LIMITS.kvRank),
     maxContextLength,
     isMoE: Boolean(numExperts && numExperts > 1),
     numExperts,
-    numExpertsPerTok: config.num_experts_per_tok,
+    numExpertsPerTok: clampPositiveInt(config.num_experts_per_tok, INPUT_LIMITS.experts),
   };
 
   return {
@@ -374,17 +442,22 @@ export async function extractModelInfo(url: string, hfApiKey?: string): Promise<
   const selectedGguf = pickGgufFile(ggufFiles(info), fileName);
   const quantization = detectQuantization(modelId, info, config, selectedGguf);
   const architecture = attentionFields(config);
-  const maxContextLength = architecture.maxContextLength ?? info.gguf?.context_length;
+  const maxContextLength = architecture.maxContextLength
+    ?? clampPositiveInt(info.gguf?.context_length, INPUT_LIMITS.contextLength);
   const contextLength = defaultContextLength(maxContextLength);
 
-  let weightBytes = info.safetensors?.totalFileSize;
-  let storageBytes = info.safetensors?.totalFileSize;
-  if (selectedGguf?.size) {
-    weightBytes = selectedGguf.size;
-    storageBytes = selectedGguf.size;
-  } else if (!weightBytes && info.gguf?.totalFileSize) {
-    weightBytes = info.gguf.totalFileSize;
-    storageBytes = info.gguf.totalFileSize;
+  let weightBytes = clampPositiveNumber(info.safetensors?.totalFileSize, INPUT_LIMITS.bytes);
+  let storageBytes = clampPositiveNumber(info.safetensors?.totalFileSize, INPUT_LIMITS.bytes);
+  const ggufSize = clampPositiveNumber(selectedGguf?.size, INPUT_LIMITS.bytes);
+  if (ggufSize) {
+    weightBytes = ggufSize;
+    storageBytes = ggufSize;
+  } else if (!weightBytes) {
+    const ggufTotalSize = clampPositiveNumber(info.gguf?.totalFileSize, INPUT_LIMITS.bytes);
+    if (ggufTotalSize) {
+      weightBytes = ggufTotalSize;
+      storageBytes = ggufTotalSize;
+    }
   }
 
   if (architecture.isMoE) {
@@ -405,12 +478,12 @@ export async function extractModelInfo(url: string, hfApiKey?: string): Promise<
   }
 
   const nameParts = modelId.split('/');
-  const modelName = nameParts.length > 1 ? nameParts[1] : modelId;
+  const modelName = sanitizeDisplayText(nameParts.length > 1 ? nameParts[1] : modelId, 96) || modelId;
 
   return {
     id: modelId,
     name: modelName,
-    huggingFaceUrl: `https://huggingface.co/${modelId}`,
+    huggingFaceUrl: `https://huggingface.co/${encodeHfModelPath(modelId)}`,
     parameters: parsedParams.parameters,
     parametersFormatted: formatParameterCount(parsedParams.parameters),
     quantization,
@@ -432,7 +505,7 @@ export async function extractModelInfo(url: string, hfApiKey?: string): Promise<
     storageBytes,
     isMoE: architecture.isMoE,
     numExperts: architecture.numExperts,
-    numExpertsPerTok: architecture.numExpertsPerTok ?? info.config?.num_experts_per_tok,
+    numExpertsPerTok: architecture.numExpertsPerTok ?? clampPositiveInt(info.config?.num_experts_per_tok, INPUT_LIMITS.experts),
     license: licenseFrom(info),
     warnings,
   };

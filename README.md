@@ -82,6 +82,8 @@ A modern web application that helps users calculate hardware requirements for ru
 - Lucide React Icons
 - Vitest
 
+Cloudflare static-asset responses also send browser security headers from `public/_headers`, including a Content-Security-Policy that still allows Hugging Face API requests.
+
 ### Key Components
 
 - **Model Input**: Handles Hugging Face URL/API key input and model info fetching.

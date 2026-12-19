@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react';
 import { Calculator, ChevronDown, ChevronUp } from 'lucide-react';
 import { ManualSubmitParams } from '../types/model';
 import { KV_QUANT_OPTIONS, WEIGHT_QUANT_OPTIONS } from '../utils/quantization';
+import { INPUT_LIMITS, parseClampedFloat, parseClampedInt } from '../utils/securityUtils';
 
 interface ManualInputProps {
   onSubmit: (params: ManualSubmitParams) => void;
@@ -24,20 +25,20 @@ const ManualInput = ({ onSubmit }: ManualInputProps) => {
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const numericSize = parseFloat(size);
-    if (isNaN(numericSize) || numericSize <= 0) return;
+    const numericSize = parseClampedFloat(size, sizeUnit === 'M' ? INPUT_LIMITS.parameters / 1_000_000 : INPUT_LIMITS.parameters / 1_000_000_000);
+    if (!numericSize) return;
 
     onSubmit({
       size: numericSize,
       sizeUnit,
       quantType,
-      contextLength: parseInt(contextLength, 10),
-      hiddenSize: parseInt(hiddenSize, 10),
-      numLayers: parseInt(numLayers, 10),
-      batchSize: parseInt(batchSize, 10),
-      numAttentionHeads: parseInt(numAttentionHeads, 10),
-      numKeyValueHeads: parseInt(numKeyValueHeads, 10),
-      headDim: parseInt(headDim, 10),
+      contextLength: parseClampedInt(contextLength, INPUT_LIMITS.contextLength),
+      hiddenSize: parseClampedInt(hiddenSize, INPUT_LIMITS.hiddenSize),
+      numLayers: parseClampedInt(numLayers, INPUT_LIMITS.numLayers),
+      batchSize: parseClampedInt(batchSize, INPUT_LIMITS.batchSize),
+      numAttentionHeads: parseClampedInt(numAttentionHeads, INPUT_LIMITS.heads),
+      numKeyValueHeads: parseClampedInt(numKeyValueHeads, INPUT_LIMITS.heads),
+      headDim: parseClampedInt(headDim, INPUT_LIMITS.headDim),
       kvCacheQuantization,
     });
   };
@@ -59,6 +60,7 @@ const ManualInput = ({ onSubmit }: ManualInputProps) => {
               <input
                 type="number"
                 step="0.1"
+                min="0"
                 className="flex-1 block w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-lg focus:ring-2 focus:ring-blue-600 focus:border-transparent text-slate-300"
                 placeholder="Enter size"
                 value={size}
@@ -153,7 +155,7 @@ const ManualInput = ({ onSubmit }: ManualInputProps) => {
         <button
           type="submit"
           className="w-full py-2 px-4 bg-gradient-to-r from-blue-700 to-indigo-800 hover:from-blue-600 hover:to-indigo-700 text-white font-medium rounded-lg transition-colors"
-          disabled={!size || parseFloat(size) <= 0}
+          disabled={!size || !parseClampedFloat(size, Number.POSITIVE_INFINITY)}
         >
           Calculate Requirements
         </button>
