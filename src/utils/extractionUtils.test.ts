@@ -173,4 +173,64 @@ describe('extractModelInfo', () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: 'Invalid username or password.' }, 401)));
     await expect(extractModelInfo('does-not-exist/fake-model-xyz')).rejects.toThrow(/Could not find model/);
   });
+
+  it('does not follow untrusted base_model values from model cards', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/models/safe-org/safe-model')) {
+        return jsonResponse({
+          id: 'safe-org/safe-model',
+          cardData: { base_model: 'https://evil.example/steal', license: 'mit' },
+          safetensors: { total: 1_000_000, totalFileSize: 2_000_000 },
+          siblings: [],
+        });
+      }
+      if (url.includes('/safe-org/safe-model/resolve/main/config.json')) {
+        return new Response('missing', { status: 404 });
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 500);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const model = await extractModelInfo('safe-org/safe-model');
+    expect(model.parameters).toBe(1_000_000);
+    expect(fetchMock.mock.calls.every(([input]) => String(input).startsWith('https://huggingface.co/'))).toBe(true);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes('evil.example'))).toBe(false);
+  });
+
+  it('rejects oversized Hub metadata instead of parsing unbounded JSON', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"id":"org/model"}', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': String(9 * 1024 * 1024) },
+    })));
+    await expect(extractModelInfo('org/model')).rejects.toThrow(/too large/);
+  });
+
+  it('clamps extreme architecture numbers from config.json', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/models/org/huge-config')) {
+        return jsonResponse({
+          id: 'org/huge-config',
+          safetensors: { total: 1_000_000, totalFileSize: 2_000_000 },
+          siblings: [],
+        });
+      }
+      if (url.includes('config.json')) {
+        return jsonResponse({
+          hidden_size: 1e20,
+          num_hidden_layers: 1e12,
+          num_attention_heads: 1e9,
+          max_position_embeddings: 1e15,
+        });
+      }
+      return jsonResponse({ error: 'unexpected' }, 500);
+    }));
+
+    const model = await extractModelInfo('org/huge-config');
+    expect(model.hiddenSize).toBe(1_048_576);
+    expect(model.numLayers).toBe(4096);
+    expect(model.numAttentionHeads).toBe(4096);
+    expect(model.maxContextLength).toBe(16_777_216);
+  });
 });

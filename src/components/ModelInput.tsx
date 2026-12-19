@@ -44,6 +44,8 @@ const ModelInput = ({ onSubmit, isLoading, apiKey, setApiKey }: ModelInputProps)
         <input
           type="password"
           autoComplete="off"
+          maxLength={256}
+          spellCheck={false}
           className="block w-full px-4 py-2 mb-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-300"
           placeholder="Enter Hugging Face API Key (optional, for private or accurate model info)"
           value={apiKey}
@@ -55,6 +57,9 @@ const ModelInput = ({ onSubmit, isLoading, apiKey, setApiKey }: ModelInputProps)
           </div>
           <input
             type="text"
+            maxLength={512}
+            autoComplete="off"
+            spellCheck={false}
             className="block w-full pl-10 pr-4 py-3 bg-slate-950 border border-slate-800 rounded-lg focus:ring-2 focus:ring-blue-600 focus:border-transparent placeholder-slate-600 text-slate-300 transition-all"
             placeholder="Enter Hugging Face model link (e.g., https://huggingface.co/meta-llama/Llama-2-7b)"
             value={inputValue}

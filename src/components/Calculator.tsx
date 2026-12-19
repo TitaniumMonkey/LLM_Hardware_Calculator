@@ -8,6 +8,7 @@ import { calculateRequirements } from '../utils/calculationUtils';
 import { ManualSubmitParams, ModelData } from '../types/model';
 import { extractModelInfo } from '../utils/extractionUtils';
 import { formatParameterCount } from '../utils/quantization';
+import { clampPositiveInt, clampPositiveNumber, INPUT_LIMITS } from '../utils/securityUtils';
 
 const Calculator = () => {
   const [isLoading, setIsLoading] = useState(false);
@@ -41,10 +42,16 @@ const Calculator = () => {
 
   const handleManualSubmit = (params: ManualSubmitParams) => {
     setError(null);
-    const parameters = params.sizeUnit === 'M' ? params.size * 1_000_000 : params.size * 1_000_000_000;
-    const hiddenSize = params.hiddenSize || 4096;
-    const numAttentionHeads = params.numAttentionHeads || 32;
-    const numKeyValueHeads = params.numKeyValueHeads || numAttentionHeads;
+    const rawParameters = params.sizeUnit === 'M' ? params.size * 1_000_000 : params.size * 1_000_000_000;
+    const parameters = clampPositiveNumber(rawParameters, INPUT_LIMITS.parameters);
+    if (!parameters) {
+      setError('Enter a finite model size greater than zero.');
+      setModelData(null);
+      return;
+    }
+    const hiddenSize = clampPositiveInt(params.hiddenSize, INPUT_LIMITS.hiddenSize) || 4096;
+    const numAttentionHeads = clampPositiveInt(params.numAttentionHeads, INPUT_LIMITS.heads) || 32;
+    const numKeyValueHeads = clampPositiveInt(params.numKeyValueHeads, INPUT_LIMITS.heads) || numAttentionHeads;
     const manualModelData: ModelData = {
       id: 'manual-input',
       name: 'Manual Input',
@@ -54,13 +61,13 @@ const Calculator = () => {
       quantization: params.quantType,
       nativeQuantization: params.quantType,
       architecture: 'Custom',
-      contextLength: params.contextLength || 4096,
+      contextLength: clampPositiveInt(params.contextLength, INPUT_LIMITS.contextLength) || 4096,
       hiddenSize,
-      numLayers: params.numLayers || 32,
-      batchSize: params.batchSize || 1,
+      numLayers: clampPositiveInt(params.numLayers, INPUT_LIMITS.numLayers) || 32,
+      batchSize: clampPositiveInt(params.batchSize, INPUT_LIMITS.batchSize) || 1,
       numAttentionHeads,
       numKeyValueHeads,
-      headDim: params.headDim || hiddenSize / numAttentionHeads,
+      headDim: clampPositiveInt(params.headDim, INPUT_LIMITS.headDim) || hiddenSize / numAttentionHeads,
       kvCacheQuantization: params.kvCacheQuantization || 'FP16',
       attentionKind: numKeyValueHeads === 1 && numAttentionHeads > 1
         ? 'mqa'

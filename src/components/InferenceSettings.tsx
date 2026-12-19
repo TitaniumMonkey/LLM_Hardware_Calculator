@@ -1,6 +1,7 @@
 import { SlidersHorizontal } from 'lucide-react';
 import { ModelData } from '../types/model';
 import { KV_QUANT_OPTIONS, WEIGHT_QUANT_OPTIONS } from '../utils/quantization';
+import { clampPositiveInt, INPUT_LIMITS } from '../utils/securityUtils';
 
 interface InferenceSettingsProps {
   modelData: ModelData;
@@ -8,11 +9,18 @@ interface InferenceSettingsProps {
 }
 
 const InferenceSettings = ({ modelData, onChange }: InferenceSettingsProps) => {
+  const fieldMax: Partial<Record<keyof ModelData, number>> = {
+    contextLength: INPUT_LIMITS.contextLength,
+    batchSize: INPUT_LIMITS.batchSize,
+    numKeyValueHeads: INPUT_LIMITS.heads,
+    headDim: INPUT_LIMITS.headDim,
+  };
+
   const updateNumber = (field: keyof ModelData, value: string) => {
-    const parsed = parseInt(value, 10);
+    const parsed = clampPositiveInt(Number.parseInt(value, 10), fieldMax[field] ?? INPUT_LIMITS.contextLength);
     onChange({
       ...modelData,
-      [field]: Number.isFinite(parsed) && parsed > 0 ? parsed : modelData[field],
+      [field]: parsed ?? modelData[field],
     });
   };
 
