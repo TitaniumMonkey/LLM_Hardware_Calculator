@@ -1,4 +1,3 @@
-import React from 'react';
 import { ThemeProvider } from './components/ThemeProvider';
 import Calculator from './components/Calculator';
 
@@ -11,17 +10,17 @@ function App() {
             LLM Hardware Calculator
           </h1>
           <p className="text-slate-400 max-w-2xl mx-auto">
-            Calculate VRAM and storage requirements for Large Language Models based on Hugging Face model cards
+            Estimate inference VRAM and storage for Large Language Models from Hugging Face metadata or manual settings
           </p>
         </header>
         <main className="flex-1 w-full max-w-6xl px-4 pb-12">
           <Calculator />
         </main>
-        <footer className="w-full py-4 text-center text-slate-500 text-sm">
-          <p>
-            © 2025 LLM VRAM Calculator |
-            <a href="https://github.com/TitaniumMonkey/LLM_Hardware_Calculator" target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 transition-colors"> https://github.com/TitaniumMonkey/LLM_Hardware_Calculator</a> |
-            Contact: <a href="mailto:tpierce@Titanium-Monkey.com" className="text-blue-400 hover:text-blue-300 transition-colors">tpierce@Titanium-Monkey.com</a>
+        <footer className="w-full py-4 px-4 text-center text-slate-500 text-sm">
+          <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+            <span>© 2026 LLM VRAM Calculator</span>
+            <a href="https://github.com/TitaniumMonkey/LLM_Hardware_Calculator" target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 transition-colors">GitHub</a>
+            <a href="mailto:tpierce@Titanium-Monkey.com" className="text-blue-400 hover:text-blue-300 transition-colors">tpierce@Titanium-Monkey.com</a>
           </p>
         </footer>
       </div>

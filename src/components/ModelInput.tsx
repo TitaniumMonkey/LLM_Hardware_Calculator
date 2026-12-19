@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { FormEvent, useState } from 'react';
 import { Search, Loader2 } from 'lucide-react';
 
 interface ModelInputProps {
@@ -8,10 +8,10 @@ interface ModelInputProps {
   setApiKey: (key: string) => void;
 }
 
-const ModelInput: React.FC<ModelInputProps> = ({ onSubmit, isLoading, apiKey, setApiKey }) => {
+const ModelInput = ({ onSubmit, isLoading, apiKey, setApiKey }: ModelInputProps) => {
   const [inputValue, setInputValue] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (inputValue.trim()) {
       onSubmit(inputValue.trim());
@@ -20,12 +20,14 @@ const ModelInput: React.FC<ModelInputProps> = ({ onSubmit, isLoading, apiKey, se
 
   // Examples for the dropdown
   const examples = [
-    'meta-llama/Llama-2-7b',
+    'Qwen/Qwen2.5-7B-Instruct',
+    'Qwen/Qwen3-8B',
     'mistralai/Mistral-7B-v0.1',
-    'google/gemma-7b',
+    'mistralai/Mixtral-8x7B-v0.1',
     'microsoft/phi-2',
-    'google/flan-t5-xxl',
-    'HuggingFaceH4/zephyr-7b-beta'
+    'deepseek-ai/DeepSeek-V3',
+    'TheBloke/Mistral-7B-Instruct-v0.2-GPTQ',
+    'bartowski/Qwen2.5-7B-Instruct-GGUF',
   ];
 
   const handleExampleClick = (example: string) => {
@@ -41,6 +43,7 @@ const ModelInput: React.FC<ModelInputProps> = ({ onSubmit, isLoading, apiKey, se
       <form onSubmit={handleSubmit} className="space-y-4">
         <input
           type="password"
+          autoComplete="off"
           className="block w-full px-4 py-2 mb-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-300"
           placeholder="Enter Hugging Face API Key (optional, for private or accurate model info)"
           value={apiKey}

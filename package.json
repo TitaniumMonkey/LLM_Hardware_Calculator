@@ -1,13 +1,16 @@
 {
-  "name": "vite-react-typescript-starter",
+  "name": "llm-hardware-calculator",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "tsc -p tsconfig.app.json --noEmit && vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "lucide-react": "^0.344.0",
@@ -28,14 +31,13 @@
     "tailwindcss": "^3.4.1",
     "typescript": "^5.3.3",
     "typescript-eslint": "^7.1.0",
-    "vite": "^5.4.19"
+    "vite": "^5.4.19",
+    "vitest": "^2.1.9"
   },
   "overrides": {
     "esbuild": "^0.25.0",
     "glob": "^10.4.5",
     "rimraf": "^5.0.5",
-    "inflight": "^2.0.0",
-    "@humanwhocodes/config-array": "@eslint/config-array@^1.0.0",
-    "@humanwhocodes/object-schema": "@eslint/object-schema@^1.0.0"
+    "inflight": "^2.0.0"
   }
 }

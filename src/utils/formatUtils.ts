@@ -1,12 +1,14 @@
-// Format large numbers with commas
 export function formatNumber(num: number): string {
   return num.toLocaleString();
 }
 
-// Format byte sizes to human-readable format
 export function formatSize(sizeInGB: number): string {
+  if (!Number.isFinite(sizeInGB)) return '—';
   if (sizeInGB < 1) {
-    return `${Math.round(sizeInGB * 1024)} MB`;
+    return `${Math.max(1, Math.round(sizeInGB * 1024))} MB`;
+  }
+  if (sizeInGB >= 100) {
+    return `${sizeInGB.toFixed(0)} GB`;
   }
   return `${sizeInGB.toFixed(1)} GB`;
 }
